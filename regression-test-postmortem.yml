@@ -1,0 +1,955 @@
+app:
+  description: Generates an executive-ready regression test post-mortem PDF report by
+    fetching test execution data from Zephyr (ZAPI) and defect data from Jira. Provide
+    Jira Host, Username, API Token, Project Key, Fix Version, and Test Cycle name to
+    get started.
+  icon: "\U0001F9EA"
+  icon_background: '#E0F2FE'
+  mode: workflow
+  name: Regression Test Post-Mortem Report
+
+workflow:
+  features:
+    file_upload:
+      image:
+        enabled: false
+        number_limits: 3
+        transfer_methods:
+          - local_file
+          - remote_url
+    opening_statement: ''
+    retriever_resource:
+      enabled: false
+    sensitive_word_avoidance:
+      enabled: false
+    speech_to_text:
+      enabled: false
+    suggested_questions: []
+    suggested_questions_after_answer:
+      enabled: false
+    text_to_speech:
+      enabled: false
+      language: ''
+      voice: ''
+
+  graph:
+    edges:
+      - data:
+          isInIteration: false
+          sourceType: start
+          targetType: llm
+        id: start-source-resolve-ids-target
+        source: 'start'
+        sourceHandle: source
+        target: 'resolve_ids'
+        targetHandle: target
+        type: custom
+        zIndex: 0
+
+      - data:
+          isInIteration: false
+          sourceType: llm
+          targetType: code
+        id: resolve-ids-source-fetch-cycle-target
+        source: 'resolve_ids'
+        sourceHandle: source
+        target: 'fetch_cycle'
+        targetHandle: target
+        type: custom
+        zIndex: 0
+
+      - data:
+          isInIteration: false
+          sourceType: code
+          targetType: code
+        id: fetch-cycle-source-fetch-executions-target
+        source: 'fetch_cycle'
+        sourceHandle: source
+        target: 'fetch_executions'
+        targetHandle: target
+        type: custom
+        zIndex: 0
+
+      - data:
+          isInIteration: false
+          sourceType: code
+          targetType: code
+        id: fetch-executions-source-fetch-defects-target
+        source: 'fetch_executions'
+        sourceHandle: source
+        target: 'fetch_defects'
+        targetHandle: target
+        type: custom
+        zIndex: 0
+
+      - data:
+          isInIteration: false
+          sourceType: code
+          targetType: llm
+        id: fetch-defects-source-analyze-target
+        source: 'fetch_defects'
+        sourceHandle: source
+        target: 'analyze_and_report'
+        targetHandle: target
+        type: custom
+        zIndex: 0
+
+      - data:
+          isInIteration: false
+          sourceType: llm
+          targetType: code
+        id: analyze-source-generate-pdf-target
+        source: 'analyze_and_report'
+        sourceHandle: source
+        target: 'generate_pdf'
+        targetHandle: target
+        type: custom
+        zIndex: 0
+
+      - data:
+          isInIteration: false
+          sourceType: code
+          targetType: end
+        id: generate-pdf-source-end-target
+        source: 'generate_pdf'
+        sourceHandle: source
+        target: 'end'
+        targetHandle: target
+        type: custom
+        zIndex: 0
+
+    nodes:
+      # ─── START: Collect user inputs ───────────────────────────────────────────
+      - data:
+          desc: 'Provide your Jira connection details and test cycle information.'
+          selected: false
+          title: Start
+          type: start
+          variables:
+            - label: Jira Host
+              max_length: 256
+              options: []
+              required: true
+              type: text-input
+              variable: jira_host
+              placeholder: 'https://yourcompany.atlassian.net'
+
+            - label: Jira Username
+              max_length: 256
+              options: []
+              required: true
+              type: text-input
+              variable: jira_username
+              placeholder: 'user@example.com'
+
+            - label: Jira API Token
+              max_length: 512
+              options: []
+              required: true
+              type: text-input
+              variable: jira_api_token
+              placeholder: 'ATATxxxxxxxxxxxxxxxx'
+
+            - label: Jira Project Key
+              max_length: 64
+              options: []
+              required: true
+              type: text-input
+              variable: project_key
+              placeholder: 'ABCD'
+
+            - label: Fix Version
+              max_length: 128
+              options: []
+              required: true
+              type: text-input
+              variable: fix_version
+              placeholder: 'R1'
+
+            - label: Test Cycle Name
+              max_length: 256
+              options: []
+              required: true
+              type: text-input
+              variable: test_cycle_name
+              placeholder: 'Sprint 5 Regression'
+
+            - label: Output Format
+              options:
+                - PDF
+                - DOCX
+                - Markdown
+              required: false
+              type: select
+              variable: output_format
+              default: PDF
+
+        height: 340
+        id: 'start'
+        position:
+          x: 30
+          y: 200
+        positionAbsolute:
+          x: 30
+          y: 200
+        selected: false
+        sourcePosition: right
+        targetPosition: left
+        type: custom
+        width: 244
+
+      # ─── LLM: Resolve projectId and versionId via Jira REST ───────────────────
+      - data:
+          context:
+            enabled: false
+            variable_selector: []
+          desc: 'Uses Jira REST API to look up numeric projectId and versionId needed for ZAPI calls.'
+          model:
+            completion_params:
+              temperature: 0.1
+            mode: chat
+            name: claude-sonnet-4-20250514
+            provider: anthropic
+          prompt_template:
+            - id: resolve-ids-system
+              role: system
+              text: |
+                You are a Jira API assistant. Your job is to call the Jira REST API using HTTP Basic Auth
+                to resolve the numeric projectId and versionId required for Zephyr ZAPI calls.
+
+                Use these credentials:
+                - Jira Host: {{#start.jira_host#}}
+                - Username: {{#start.jira_username#}}
+                - API Token: {{#start.jira_api_token#}}
+                - Project Key: {{#start.project_key#}}
+                - Fix Version: {{#start.fix_version#}}
+
+                Step 1 — GET {{#start.jira_host#}}/rest/api/latest/project/{{#start.project_key#}}
+                  Extract: id (numeric projectId)
+
+                Step 2 — GET {{#start.jira_host#}}/rest/api/latest/project/{{#start.project_key#}}/versions
+                  Find the version where name == "{{#start.fix_version#}}"
+                  Extract: id (numeric versionId)
+
+                Return ONLY valid JSON, no explanation:
+                {
+                  "projectId": "<numeric id>",
+                  "versionId": "<numeric id>",
+                  "projectKey": "{{#start.project_key#}}",
+                  "fixVersion": "{{#start.fix_version#}}",
+                  "jiraHost": "{{#start.jira_host#}}",
+                  "jiraUsername": "{{#start.jira_username#}}",
+                  "jiraApiToken": "{{#start.jira_api_token#}}",
+                  "testCycleName": "{{#start.test_cycle_name#}}",
+                  "outputFormat": "{{#start.output_format#}}"
+                }
+
+                If any call fails, return JSON with an "error" key describing the problem.
+            - id: resolve-ids-user
+              role: user
+              text: 'Resolve the projectId and versionId for project {{#start.project_key#}} and fix version {{#start.fix_version#}}.'
+          selected: false
+          title: Resolve Jira IDs
+          type: llm
+          variables: []
+          vision:
+            enabled: false
+        height: 120
+        id: 'resolve_ids'
+        position:
+          x: 334
+          y: 200
+        positionAbsolute:
+          x: 334
+          y: 200
+        selected: false
+        sourcePosition: right
+        targetPosition: left
+        type: custom
+        width: 244
+
+      # ─── CODE: Fetch Zephyr Test Cycle and resolve cycleId ───────────────────
+      - data:
+          code: |
+            import requests
+            import json
+            from requests.auth import HTTPBasicAuth
+
+            def main(resolved_ids: str) -> dict:
+                data = json.loads(resolved_ids)
+
+                if "error" in data:
+                    return {"error": data["error"], "executions": "[]", "cycle_meta": "{}"}
+
+                auth = HTTPBasicAuth(data["jiraUsername"], data["jiraApiToken"])
+                base = data["jiraHost"]
+                project_id = data["projectId"]
+                version_id = data["versionId"]
+                cycle_name = data["testCycleName"]
+
+                # Fetch all cycles for this project+version
+                resp = requests.get(
+                    f"{base}/rest/zapi/latest/cycle",
+                    params={"projectId": project_id, "versionId": version_id, "expand": "executionSummaries"},
+                    auth=auth,
+                    headers={"Content-Type": "application/json"},
+                    timeout=30
+                )
+                resp.raise_for_status()
+                cycles = resp.json()
+
+                # Find matching cycle by name
+                cycle_id = None
+                cycle_meta = {}
+                for key, val in cycles.items():
+                    if key in ("recordsCount",):
+                        continue
+                    if isinstance(val, dict) and val.get("name", "").strip().lower() == cycle_name.strip().lower():
+                        cycle_id = key
+                        cycle_meta = val
+                        break
+
+                if not cycle_id:
+                    available = [v.get("name") for k, v in cycles.items() if isinstance(v, dict) and "name" in v]
+                    return {
+                        "error": f"Test cycle '{cycle_name}' not found. Available: {available}",
+                        "executions": "[]",
+                        "cycle_meta": "{}"
+                    }
+
+                data["cycleId"] = cycle_id
+                data["cycleMeta"] = cycle_meta
+
+                return {
+                    "resolved": json.dumps(data),
+                    "cycle_meta": json.dumps(cycle_meta),
+                    "error": ""
+                }
+          code_language: python3
+          desc: 'Calls ZAPI to get all test cycles and finds the matching cycleId by name.'
+          outputs:
+            - value: resolved
+              variable: resolved
+              type: string
+            - value: cycle_meta
+              variable: cycle_meta
+              type: string
+            - value: error
+              variable: error
+              type: string
+          selected: false
+          title: Fetch Test Cycle
+          type: code
+          variables:
+            - value_selector:
+                - resolve_ids
+                - text
+              variable: resolved_ids
+        height: 100
+        id: 'fetch_cycle'
+        position:
+          x: 638
+          y: 200
+        positionAbsolute:
+          x: 638
+          y: 200
+        selected: false
+        sourcePosition: right
+        targetPosition: left
+        type: custom
+        width: 244
+
+      # ─── CODE: Fetch all executions in the cycle (paginated) ─────────────────
+      - data:
+          code: |
+            import requests
+            import json
+            from requests.auth import HTTPBasicAuth
+
+            def main(resolved: str, error: str) -> dict:
+                if error:
+                    return {"executions": "[]", "resolved": resolved, "error": error}
+
+                data = json.loads(resolved)
+                auth = HTTPBasicAuth(data["jiraUsername"], data["jiraApiToken"])
+                base = data["jiraHost"]
+
+                all_executions = []
+                offset = 0
+                page_size = 50
+
+                while True:
+                    resp = requests.get(
+                        f"{base}/rest/zapi/latest/execution",
+                        params={
+                            "cycleId": data["cycleId"],
+                            "projectId": data["projectId"],
+                            "versionId": data["versionId"],
+                            "action": "expand",
+                            "offset": offset,
+                            "sorter": "ID:ASC"
+                        },
+                        auth=auth,
+                        headers={"Content-Type": "application/json"},
+                        timeout=30
+                    )
+                    resp.raise_for_status()
+                    result = resp.json()
+                    executions = result.get("executions", [])
+                    all_executions.extend(executions)
+
+                    total = result.get("recordsCount", len(executions))
+                    offset += page_size
+                    if offset >= total or not executions:
+                        break
+
+                # For each executed test, fetch attachments to determine automation vs manual
+                for exe in all_executions:
+                    if exe.get("executedOn"):  # skip unexecuted
+                        try:
+                            att_resp = requests.get(
+                                f"{base}/rest/zapi/latest/attachment/entityAttachments",
+                                params={"entityType": "EXECUTION", "entityId": exe["id"]},
+                                auth=auth,
+                                timeout=15
+                            )
+                            attachments = att_resp.json() if att_resp.ok else []
+                            exe["isAutomated"] = any(
+                                a.get("fileName", "").lower().endswith((".html", ".htm", ".zip"))
+                                for a in (attachments if isinstance(attachments, list) else [])
+                            )
+                        except Exception:
+                            exe["isAutomated"] = False
+                    else:
+                        exe["isAutomated"] = False
+
+                return {
+                    "executions": json.dumps(all_executions),
+                    "resolved": resolved,
+                    "error": ""
+                }
+          code_language: python3
+          desc: 'Fetches all test executions in the cycle with pagination. Checks attachments (.html/.zip) to classify Automated vs Manual.'
+          outputs:
+            - value: executions
+              variable: executions
+              type: string
+            - value: resolved
+              variable: resolved
+              type: string
+            - value: error
+              variable: error
+              type: string
+          selected: false
+          title: Fetch Executions + Attachments
+          type: code
+          variables:
+            - value_selector:
+                - fetch_cycle
+                - resolved
+              variable: resolved
+            - value_selector:
+                - fetch_cycle
+                - error
+              variable: error
+        height: 100
+        id: 'fetch_executions'
+        position:
+          x: 942
+          y: 200
+        positionAbsolute:
+          x: 942
+          y: 200
+        selected: false
+        sourcePosition: right
+        targetPosition: left
+        type: custom
+        width: 244
+
+      # ─── CODE: Fetch defects from ZAPI + Jira JQL ─────────────────────────────
+      - data:
+          code: |
+            import requests
+            import json
+            from requests.auth import HTTPBasicAuth
+
+            def main(executions: str, resolved: str, error: str) -> dict:
+                if error:
+                    return {"defects": "[]", "executions": executions, "resolved": resolved, "error": error}
+
+                data = json.loads(resolved)
+                auth = HTTPBasicAuth(data["jiraUsername"], data["jiraApiToken"])
+                base = data["jiraHost"]
+                execs = json.loads(executions)
+
+                defect_map = {}
+
+                # 1. Defects linked to each FAILED execution via ZAPI
+                failed = [e for e in execs if e.get("executionStatus") == "2"]
+                for exe in failed:
+                    try:
+                        resp = requests.get(
+                            f"{base}/rest/zapi/latest/execution/{exe['id']}/defects",
+                            auth=auth, timeout=15
+                        )
+                        if resp.ok:
+                            linked = resp.json()
+                            for exe_id, defects in linked.items():
+                                for key, defect in defects.items():
+                                    defect_map[key] = defect
+                    except Exception:
+                        pass
+
+                # 2. All bugs under Fix Version via Jira JQL
+                jql = f'project = "{data["projectKey"]}" AND fixVersion = "{data["fixVersion"]}" AND issuetype = Bug ORDER BY priority DESC'
+                try:
+                    resp = requests.get(
+                        f"{base}/rest/api/latest/search",
+                        params={"jql": jql, "maxResults": 100, "fields": "summary,priority,status,assignee,created"},
+                        auth=auth, timeout=30
+                    )
+                    if resp.ok:
+                        for issue in resp.json().get("issues", []):
+                            key = issue["key"]
+                            fields = issue["fields"]
+                            defect_map[key] = {
+                                "key": key,
+                                "summary": fields.get("summary", ""),
+                                "priority": (fields.get("priority") or {}).get("name", "Unknown"),
+                                "status": (fields.get("status") or {}).get("name", "Unknown"),
+                                "assignee": ((fields.get("assignee") or {}).get("displayName", "Unassigned")),
+                                "created": fields.get("created", "")
+                            }
+                except Exception:
+                    pass
+
+                return {
+                    "defects": json.dumps(list(defect_map.values())),
+                    "executions": executions,
+                    "resolved": resolved,
+                    "error": ""
+                }
+          code_language: python3
+          desc: 'Fetches defects from ZAPI (linked to failed executions) and Jira JQL (all bugs under fix version). Merges and deduplicates.'
+          outputs:
+            - value: defects
+              variable: defects
+              type: string
+            - value: executions
+              variable: executions
+              type: string
+            - value: resolved
+              variable: resolved
+              type: string
+            - value: error
+              variable: error
+              type: string
+          selected: false
+          title: Fetch Defects
+          type: code
+          variables:
+            - value_selector:
+                - fetch_executions
+                - executions
+              variable: executions
+            - value_selector:
+                - fetch_executions
+                - resolved
+              variable: resolved
+            - value_selector:
+                - fetch_executions
+                - error
+              variable: error
+        height: 100
+        id: 'fetch_defects'
+        position:
+          x: 1246
+          y: 200
+        positionAbsolute:
+          x: 1246
+          y: 200
+        selected: false
+        sourcePosition: right
+        targetPosition: left
+        type: custom
+        width: 244
+
+      # ─── LLM: Analyze data and produce structured report content ─────────────
+      - data:
+          context:
+            enabled: false
+            variable_selector: []
+          desc: 'Analyzes execution and defect data, computes metrics, and produces structured report content.'
+          model:
+            completion_params:
+              temperature: 0.3
+              max_tokens: 4096
+            mode: chat
+            name: claude-sonnet-4-20250514
+            provider: anthropic
+          prompt_template:
+            - id: analyze-system
+              role: system
+              text: |
+                You are a QA analyst generating a regression test post-mortem report.
+
+                You will receive raw execution data from Zephyr and defect data from Jira.
+                Analyze it and return a structured JSON report object.
+
+                Status codes:
+                  "-1" = UNEXECUTED, "1" = PASS, "2" = FAIL, "3" = WIP, "4" = BLOCKED
+
+                Compute:
+                - total, passed, failed, wip, blocked, unexecuted counts and percentages
+                - pass_rate = passed / total * 100
+                - automated = count where isAutomated == true
+                - manual = total - automated
+                - auto_pct = automated / total * 100
+                - defects grouped by priority: Blocker, Critical, Major, Minor, Trivial
+                - open vs resolved defect counts
+                - timeline: derive start/end date from executedOn timestamps
+
+                Generate recommendations based on:
+                - pass_rate < 70 → High risk, do not release
+                - pass_rate 70-89 → Moderate risk, review failures
+                - pass_rate >= 90 → Low risk, proceed with exceptions
+                - auto_pct < 50 → Increase automation coverage
+                - blocked > 0 → Investigate blocked tests
+                - unexecuted > 0 → Complete or document as out-of-scope
+                - open Blockers → Escalate immediately
+                - defects with no assignee → Assign owners
+
+                Return ONLY valid JSON:
+                {
+                  "projectKey": "...",
+                  "fixVersion": "...",
+                  "testCycleName": "...",
+                  "generatedDate": "...",
+                  "metrics": {
+                    "total": 0, "passed": 0, "failed": 0, "wip": 0,
+                    "blocked": 0, "unexecuted": 0, "passRate": 0.0,
+                    "automated": 0, "manual": 0, "autoPct": 0.0
+                  },
+                  "executiveSummary": "3-5 sentence narrative...",
+                  "defectsBySeverity": {
+                    "Blocker": 0, "Critical": 0, "Major": 0, "Minor": 0, "Trivial": 0
+                  },
+                  "openDefects": 0,
+                  "resolvedDefects": 0,
+                  "defectList": [
+                    {"key": "...", "summary": "...", "priority": "...", "status": "...", "assignee": "..."}
+                  ],
+                  "timeline": {"start": "...", "end": "...", "notes": "..."},
+                  "recommendations": [
+                    {"item": "...", "urgency": "High|Medium|Low", "owner": "QA Lead"}
+                  ],
+                  "outputFormat": "PDF"
+                }
+            - id: analyze-user
+              role: user
+              text: |
+                Executions data:
+                {{#fetch_defects.executions#}}
+
+                Defects data:
+                {{#fetch_defects.defects#}}
+
+                Context:
+                {{#fetch_defects.resolved#}}
+
+                Analyze and return the structured JSON report.
+          selected: false
+          title: Analyze & Structure Report
+          type: llm
+          variables: []
+          vision:
+            enabled: false
+        height: 120
+        id: 'analyze_and_report'
+        position:
+          x: 1550
+          y: 200
+        positionAbsolute:
+          x: 1550
+          y: 200
+        selected: false
+        sourcePosition: right
+        targetPosition: left
+        type: custom
+        width: 244
+
+      # ─── CODE: Generate PDF report using reportlab ────────────────────────────
+      - data:
+          code: |
+            import json
+            import os
+            from datetime import datetime
+            from reportlab.lib.pagesizes import A4
+            from reportlab.platypus import (
+                SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
+                PageBreak, HRFlowable
+            )
+            from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+            from reportlab.lib import colors
+            from reportlab.lib.units import cm
+            from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+
+            NAVY   = colors.HexColor("#003366")
+            WHITE  = colors.white
+            LGREY  = colors.HexColor("#F5F5F5")
+            RED    = colors.HexColor("#FFCCCC")
+            ORANGE = colors.HexColor("#FFE0CC")
+            YELLOW = colors.HexColor("#FFF5CC")
+            GREEN  = colors.HexColor("#CCFFCC")
+            AMBER  = colors.HexColor("#FFF0CC")
+
+            def pass_rate_color(rate):
+                if rate >= 90: return GREEN
+                if rate >= 70: return AMBER
+                return RED
+
+            def priority_color(priority):
+                p = priority.lower()
+                if p == "blocker": return RED
+                if p == "critical": return ORANGE
+                if p == "major": return YELLOW
+                return WHITE
+
+            def main(report_json: str) -> dict:
+                report = json.loads(report_json)
+                m = report["metrics"]
+                today = datetime.now().strftime("%Y-%m-%d")
+                filename = f"regression_postmortem_{report['projectKey']}_{report['fixVersion']}_{today}.pdf"
+                output_path = f"/tmp/{filename}"
+
+                styles = getSampleStyleSheet()
+                title_style   = ParagraphStyle("Title2", parent=styles["Title"], fontSize=22, textColor=NAVY, spaceAfter=6)
+                h1_style      = ParagraphStyle("H1", parent=styles["Heading1"], fontSize=14, textColor=NAVY, spaceBefore=12, spaceAfter=4)
+                h2_style      = ParagraphStyle("H2", parent=styles["Heading2"], fontSize=11, textColor=NAVY, spaceBefore=8, spaceAfter=2)
+                normal_style  = styles["Normal"]
+                center_style  = ParagraphStyle("Center", parent=styles["Normal"], alignment=TA_CENTER)
+                small_style   = ParagraphStyle("Small", parent=styles["Normal"], fontSize=8, textColor=colors.grey)
+
+                def table_style(header_cols=None):
+                    ts = TableStyle([
+                        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+                        ("TEXTCOLOR",  (0, 0), (-1, 0), WHITE),
+                        ("FONTNAME",   (0, 0), (-1, 0), "Helvetica-Bold"),
+                        ("FONTSIZE",   (0, 0), (-1, 0), 9),
+                        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [WHITE, LGREY]),
+                        ("FONTSIZE",   (0, 1), (-1, -1), 8),
+                        ("GRID",       (0, 0), (-1, -1), 0.25, colors.grey),
+                        ("VALIGN",     (0, 0), (-1, -1), "MIDDLE"),
+                        ("LEFTPADDING",  (0, 0), (-1, -1), 6),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                        ("TOPPADDING",   (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING",(0, 0), (-1, -1), 4),
+                    ])
+                    return ts
+
+                story = []
+
+                # ── Cover Page ──
+                story.append(Spacer(1, 3*cm))
+                story.append(Paragraph("Regression Test Post-Mortem Report", title_style))
+                story.append(HRFlowable(width="100%", thickness=2, color=NAVY))
+                story.append(Spacer(1, 0.5*cm))
+
+                meta = [
+                    ["Project", report["projectKey"]],
+                    ["Fix Version", report["fixVersion"]],
+                    ["Test Cycle", report["testCycleName"]],
+                    ["Generated", today],
+                ]
+                meta_tbl = Table(meta, colWidths=[4*cm, 12*cm])
+                meta_tbl.setStyle(TableStyle([
+                    ("FONTNAME",  (0, 0), (0, -1), "Helvetica-Bold"),
+                    ("FONTSIZE",  (0, 0), (-1, -1), 10),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                    ("TEXTCOLOR", (0, 0), (0, -1), NAVY),
+                ]))
+                story.append(meta_tbl)
+                story.append(Spacer(1, 1*cm))
+                story.append(Paragraph("Confidential — For Executive Review", center_style))
+                story.append(PageBreak())
+
+                # ── Executive Summary ──
+                story.append(Paragraph("Executive Summary", h1_style))
+                story.append(Paragraph(report.get("executiveSummary", ""), normal_style))
+                story.append(Spacer(1, 0.5*cm))
+
+                # ── Test Execution Summary ──
+                story.append(Paragraph("Test Execution Summary", h1_style))
+
+                pr = m["passRate"]
+                pr_color = pass_rate_color(pr)
+                exec_data = [
+                    ["Metric", "Count", "%"],
+                    ["Total Test Cases", m["total"], "100%"],
+                    ["Passed",           m["passed"],     f"{m['passed']/m['total']*100:.1f}%" if m["total"] else "0%"],
+                    ["Failed",           m["failed"],     f"{m['failed']/m['total']*100:.1f}%" if m["total"] else "0%"],
+                    ["Blocked",          m["blocked"],    f"{m['blocked']/m['total']*100:.1f}%" if m["total"] else "0%"],
+                    ["WIP",              m["wip"],        f"{m['wip']/m['total']*100:.1f}%" if m["total"] else "0%"],
+                    ["Unexecuted",       m["unexecuted"], f"{m['unexecuted']/m['total']*100:.1f}%" if m["total"] else "0%"],
+                    ["Pass Rate",        f"{pr:.1f}%",    ""],
+                ]
+                exec_tbl = Table(exec_data, colWidths=[8*cm, 4*cm, 4*cm])
+                ts = table_style()
+                ts.add("BACKGROUND", (0, 7), (-1, 7), pr_color)
+                ts.add("FONTNAME",   (0, 7), (-1, 7), "Helvetica-Bold")
+                exec_tbl.setStyle(ts)
+                story.append(exec_tbl)
+                story.append(Spacer(1, 0.4*cm))
+
+                auto_data = [
+                    ["Type", "Count", "%"],
+                    ["Automated", m["automated"], f"{m['autoPct']:.1f}%"],
+                    ["Manual",    m["manual"],    f"{100-m['autoPct']:.1f}%"],
+                ]
+                auto_tbl = Table(auto_data, colWidths=[8*cm, 4*cm, 4*cm])
+                auto_tbl.setStyle(table_style())
+                story.append(auto_tbl)
+                story.append(Spacer(1, 0.5*cm))
+
+                # ── Defects Found ──
+                story.append(Paragraph("Defects Found", h1_style))
+                sev = report.get("defectsBySeverity", {})
+                sev_data = [["Severity", "Count"]] + [[k, v] for k, v in sev.items() if v > 0]
+                if len(sev_data) > 1:
+                    sev_tbl = Table(sev_data, colWidths=[8*cm, 8*cm])
+                    sev_tbl.setStyle(table_style())
+                    story.append(sev_tbl)
+                    story.append(Spacer(1, 0.3*cm))
+
+                defects = report.get("defectList", [])
+                if defects:
+                    story.append(Paragraph("Defect Detail", h2_style))
+                    def_data = [["Key", "Summary", "Priority", "Status", "Assignee"]]
+                    for d in defects:
+                        def_data.append([
+                            d.get("key", ""),
+                            Paragraph(d.get("summary", "")[:80], small_style),
+                            d.get("priority", ""),
+                            d.get("status", ""),
+                            d.get("assignee", "Unassigned")
+                        ])
+                    def_tbl = Table(def_data, colWidths=[2*cm, 7*cm, 2.5*cm, 2.5*cm, 2*cm])
+                    ts2 = table_style()
+                    for i, d in enumerate(defects, start=1):
+                        bg = priority_color(d.get("priority", ""))
+                        if bg != WHITE:
+                            ts2.add("BACKGROUND", (0, i), (-1, i), bg)
+                    def_tbl.setStyle(ts2)
+                    story.append(def_tbl)
+                story.append(Spacer(1, 0.5*cm))
+
+                # ── Timeline ──
+                story.append(Paragraph("Test Execution Timeline", h1_style))
+                tl = report.get("timeline", {})
+                story.append(Paragraph(
+                    f"<b>Start:</b> {tl.get('start','N/A')} &nbsp;&nbsp; <b>End:</b> {tl.get('end','N/A')}",
+                    normal_style
+                ))
+                if tl.get("notes"):
+                    story.append(Paragraph(tl["notes"], normal_style))
+                story.append(Spacer(1, 0.5*cm))
+
+                # ── Recommendations ──
+                story.append(Paragraph("Recommendations & Action Items", h1_style))
+                recs = report.get("recommendations", [])
+                rec_data = [["#", "Action Item", "Urgency", "Owner"]]
+                for i, r in enumerate(recs, 1):
+                    rec_data.append([str(i), r.get("item",""), r.get("urgency",""), r.get("owner","")])
+                rec_tbl = Table(rec_data, colWidths=[1*cm, 10*cm, 2.5*cm, 2.5*cm])
+                rec_tbl.setStyle(table_style())
+                story.append(rec_tbl)
+
+                # ── Build ──
+                def add_page_number(canvas, doc):
+                    canvas.saveState()
+                    canvas.setFont("Helvetica", 8)
+                    canvas.setFillColor(colors.grey)
+                    canvas.drawRightString(A4[0] - 2*cm, 1.5*cm, f"Page {doc.page}")
+                    canvas.restoreState()
+
+                doc = SimpleDocTemplate(
+                    output_path, pagesize=A4,
+                    rightMargin=2*cm, leftMargin=2*cm,
+                    topMargin=2*cm, bottomMargin=2*cm
+                )
+                doc.build(story, onFirstPage=add_page_number, onLaterPages=add_page_number)
+
+                with open(output_path, "rb") as f:
+                    pdf_bytes = f.read()
+
+                return {
+                    "filename": filename,
+                    "pdf_size_kb": str(round(len(pdf_bytes) / 1024, 1)),
+                    "status": "success"
+                }
+          code_language: python3
+          desc: 'Generates the final executive PDF report using reportlab with navy/white styling, colour-coded defect rows, and page numbers.'
+          outputs:
+            - value: filename
+              variable: filename
+              type: string
+            - value: pdf_size_kb
+              variable: pdf_size_kb
+              type: string
+            - value: status
+              variable: status
+              type: string
+          selected: false
+          title: Generate PDF Report
+          type: code
+          variables:
+            - value_selector:
+                - analyze_and_report
+                - text
+              variable: report_json
+        height: 100
+        id: 'generate_pdf'
+        position:
+          x: 1854
+          y: 200
+        positionAbsolute:
+          x: 1854
+          y: 200
+        selected: false
+        sourcePosition: right
+        targetPosition: left
+        type: custom
+        width: 244
+
+      # ─── END ────────────────────────────────────────────────────────────────
+      - data:
+          desc: ''
+          outputs:
+            - value_selector:
+                - generate_pdf
+                - filename
+              variable: report_filename
+            - value_selector:
+                - generate_pdf
+                - pdf_size_kb
+              variable: report_size_kb
+            - value_selector:
+                - generate_pdf
+                - status
+              variable: status
+          selected: false
+          title: End
+          type: end
+        height: 120
+        id: 'end'
+        position:
+          x: 2158
+          y: 200
+        positionAbsolute:
+          x: 2158
+          y: 200
+        selected: false
+        sourcePosition: right
+        targetPosition: left
+        type: custom
+        width: 244
